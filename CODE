@@ -1,49 +1,51 @@
 /*
-  RFID Smart Door Lock
-  Board: Arduino Uno
-  RFID reader: MFRC522 (RC522)
-  Actuator: Servo motor
-  Feedback: Buzzer
+  RFID Smart Door Lock with Inside Exit Button
+  Arduino Uno + MFRC522 + Servo + Buzzer + Push Button
 
-  Libraries:
-    - MFRC522 (install through Arduino IDE Library Manager)
-    - Servo (included with Arduino AVR core)
+  Libraries: MFRC522 (Library Manager), Servo (Arduino AVR core)
+
+  Wiring:
+    RC522 SDA/SS -> D10, SCK -> D13, MOSI -> D11, MISO -> D12
+    RC522 RST -> D9, VCC -> 3.3V, GND -> GND
+    Servo signal -> D6
+    Buzzer + -> D8, buzzer - -> GND
+    Push button between D2 and GND (uses INPUT_PULLUP)
 
   IMPORTANT:
-    1. RC522 must be powered from 3.3V, NOT 5V.
-    2. Change AUTHORIZED_UID below to your own card/tag UID.
-    3. Adjust SERVO_LOCKED_ANGLE and SERVO_UNLOCKED_ANGLE
-       to match your mechanical lock.
-    4. Pin assignments below are example connections. Match
-       them to your actual wiring before powering the project.
+    - RC522 is 3.3V only; never connect its VCC to 5V.
+    - Replace the example AUTHORIZED_UID with your card's UID.
+    - Adjust servo angles for your mechanism.
+    - Use a suitable servo supply if needed; share GND with Arduino.
 */
 
 #include <SPI.h>
 #include <MFRC522.h>
 #include <Servo.h>
 
-// ----- Pin connections -----
-constexpr byte RFID_SS_PIN   = 10;  // RC522 SDA/SS
-constexpr byte RFID_RST_PIN  = 9;   // RC522 RST
-constexpr byte SERVO_PIN     = 6;   // Servo signal
-constexpr byte BUZZER_PIN    = 8;   // Buzzer positive
+constexpr byte RFID_SS_PIN = 10;
+constexpr byte RFID_RST_PIN = 9;
+constexpr byte SERVO_PIN = 6;
+constexpr byte BUZZER_PIN = 8;
+constexpr byte EXIT_BUTTON_PIN = 2;
 
 MFRC522 rfid(RFID_SS_PIN, RFID_RST_PIN);
 Servo doorServo;
 
-// ----- Lock settings -----
-constexpr int SERVO_LOCKED_ANGLE   = 0;   // Change to suit your lock
-constexpr int SERVO_UNLOCKED_ANGLE = 90;  // Change to suit your lock
-constexpr unsigned long UNLOCK_DURATION = 10000UL; // 10 seconds
+constexpr int SERVO_LOCKED_ANGLE = 0;
+constexpr int SERVO_UNLOCKED_ANGLE = 90;
+constexpr unsigned long UNLOCK_DURATION = 10000UL;
+constexpr unsigned long DEBOUNCE_DELAY = 40UL;
 
-// ----- Authorised RFID card UID -----
-// Replace these example bytes with the UID printed in Serial Monitor.
-// Example format for a 4-byte UID: {0xDE, 0xAD, 0xBE, 0xEF}
+// Replace these example bytes with your own RFID card/tag UID.
 const byte AUTHORIZED_UID[] = {0xDE, 0xAD, 0xBE, 0xEF};
 constexpr byte AUTHORIZED_UID_LENGTH = sizeof(AUTHORIZED_UID);
 
 bool doorIsUnlocked = false;
 unsigned long unlockStartedAt = 0;
+
+bool lastButtonReading = HIGH;
+bool stableButtonState = HIGH;
+unsigned long lastDebounceTime = 0;
 
 void beep(unsigned int frequency, unsigned int durationMs) {
   tone(BUZZER_PIN, frequency, durationMs);
@@ -57,83 +59,88 @@ void lockDoor() {
   Serial.println(F("Door locked."));
 }
 
-void unlockDoor() {
+void unlockDoor(const __FlashStringHelper *reason) {
   doorServo.write(SERVO_UNLOCKED_ANGLE);
   doorIsUnlocked = true;
   unlockStartedAt = millis();
-
-  Serial.println(F("Access granted. Door unlocked for 10 seconds."));
+  Serial.print(F("Door unlocked: "));
+  Serial.println(reason);
   beep(1800, 150);
+}
+
+bool isAuthorizedCard() {
+  if (rfid.uid.size != AUTHORIZED_UID_LENGTH) return false;
+  for (byte i = 0; i < AUTHORIZED_UID_LENGTH; i++) {
+    if (rfid.uid.uidByte[i] != AUTHORIZED_UID[i]) return false;
+  }
+  return true;
 }
 
 void printCardUID() {
   Serial.print(F("Card UID: "));
   for (byte i = 0; i < rfid.uid.size; i++) {
-    if (rfid.uid.uidByte[i] < 0x10) {
-      Serial.print('0');
-    }
+    if (rfid.uid.uidByte[i] < 0x10) Serial.print('0');
     Serial.print(rfid.uid.uidByte[i], HEX);
-    if (i < rfid.uid.size - 1) {
-      Serial.print(' ');
-    }
+    if (i < rfid.uid.size - 1) Serial.print(' ');
   }
   Serial.println();
 }
 
-bool isAuthorizedCard() {
-  if (rfid.uid.size != AUTHORIZED_UID_LENGTH) {
-    return false;
-  }
+void checkExitButton() {
+  bool reading = digitalRead(EXIT_BUTTON_PIN);
 
-  for (byte i = 0; i < AUTHORIZED_UID_LENGTH; i++) {
-    if (rfid.uid.uidByte[i] != AUTHORIZED_UID[i]) {
-      return false;
+  if (reading != lastButtonReading) lastDebounceTime = millis();
+
+  if (millis() - lastDebounceTime > DEBOUNCE_DELAY) {
+    if (reading != stableButtonState) {
+      stableButtonState = reading;
+      if (stableButtonState == LOW) {
+        Serial.println(F("Inside exit button pressed."));
+        unlockDoor(F("inside push button"));
+      }
     }
   }
-  return true;
+  lastButtonReading = reading;
 }
 
-void setup() {
-  Serial.begin(9600);
-  SPI.begin();
-  rfid.PCD_Init();
-
-  pinMode(BUZZER_PIN, OUTPUT);
-
-  doorServo.attach(SERVO_PIN);
-  lockDoor();
-
-  Serial.println(F("RFID Smart Door Lock ready."));
-  Serial.println(F("Scan a card/tag to read its UID."));
-}
-
-void loop() {
-  // Automatically lock the door after the unlock duration.
-  if (doorIsUnlocked &&
-      millis() - unlockStartedAt >= UNLOCK_DURATION) {
-    lockDoor();
-  }
-
-  // Wait until a new RFID card/tag is present.
-  if (!rfid.PICC_IsNewCardPresent()) {
-    return;
-  }
-
-  if (!rfid.PICC_ReadCardSerial()) {
-    return;
-  }
+void checkRFIDCard() {
+  if (!rfid.PICC_IsNewCardPresent()) return;
+  if (!rfid.PICC_ReadCardSerial()) return;
 
   printCardUID();
-
   if (isAuthorizedCard()) {
     Serial.println(F("Authorised card detected."));
-    unlockDoor();
+    unlockDoor(F("authorised RFID card"));
   } else {
     Serial.println(F("Access denied."));
     beep(500, 350);
   }
 
-  // Stop communication with this card before the next scan.
   rfid.PICC_HaltA();
   rfid.PCD_StopCrypto1();
+}
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(EXIT_BUTTON_PIN, INPUT_PULLUP);
+  pinMode(BUZZER_PIN, OUTPUT);
+
+  SPI.begin();
+  rfid.PCD_Init();
+
+  doorServo.attach(SERVO_PIN);
+  lockDoor();
+
+  Serial.println(F("RFID Smart Door Lock ready."));
+  Serial.println(F("Scan an authorised card or press the inside exit button."));
+}
+
+void loop() {
+  checkExitButton();
+
+  if (doorIsUnlocked && millis() - unlockStartedAt >= UNLOCK_DURATION) {
+    lockDoor();
+  }
+
+  checkRFIDCard();
 }
