@@ -1,146 +1,109 @@
-/*
-  RFID Smart Door Lock with Inside Exit Button
-  Arduino Uno + MFRC522 + Servo + Buzzer + Push Button
+[README_RFID_Smart_Door_Lock_with_Push_Button.md](https://github.com/user-attachments/files/36530392/README_RFID_Smart_Door_Lock_with_Push_Button.md)
+# RFID Smart Door Lock System
 
-  Libraries: MFRC522 (Library Manager), Servo (Arduino AVR core)
+An Arduino Uno smart door-lock prototype with RFID authentication and an inside exit push button. An authorised RFID card/tag or the push button activates a servo motor to unlock the mechanism. The door automatically relocks after approximately 10 seconds.
 
-  Wiring:
-    RC522 SDA/SS -> D10, SCK -> D13, MOSI -> D11, MISO -> D12
-    RC522 RST -> D9, VCC -> 3.3V, GND -> GND
-    Servo signal -> D6
-    Buzzer + -> D8, buzzer - -> GND
-    Push button between D2 and GND (uses INPUT_PULLUP)
+## Features
+- RFID access control using an MFRC522 (RC522) reader.
+- Inside push button for manual exit/unlocking.
+- Servo motor operates the lock mechanism.
+- Buzzer audio feedback.
+- Automatic relocking after approximately 10 seconds.
+- Serial Monitor displays scanned RFID UIDs.
 
-  IMPORTANT:
-    - RC522 is 3.3V only; never connect its VCC to 5V.
-    - Replace the example AUTHORIZED_UID with your card's UID.
-    - Adjust servo angles for your mechanism.
-    - Use a suitable servo supply if needed; share GND with Arduino.
-*/
+## Components
+| Component | Purpose |
+|---|---|
+| Arduino Uno | Main controller |
+| MFRC522 RFID reader | Reads RFID cards/tags |
+| RFID card/tag | Authentication |
+| Servo motor | Lock mechanism |
+| Momentary push button | Inside exit control |
+| Buzzer | Audio feedback |
+| Jumper wires and USB cable | Connections and power |
 
-#include <SPI.h>
-#include <MFRC522.h>
-#include <Servo.h>
+## Pin Connections
 
-constexpr byte RFID_SS_PIN = 10;
-constexpr byte RFID_RST_PIN = 9;
-constexpr byte SERVO_PIN = 6;
-constexpr byte BUZZER_PIN = 8;
-constexpr byte EXIT_BUTTON_PIN = 2;
+### RC522 to Arduino Uno
+| RC522 pin | Arduino Uno |
+|---|---|
+| SDA / SS | D10 |
+| SCK | D13 |
+| MOSI | D11 |
+| MISO | D12 |
+| RST | D9 |
+| 3.3V | 3.3V |
+| GND | GND |
 
-MFRC522 rfid(RFID_SS_PIN, RFID_RST_PIN);
-Servo doorServo;
+### Other components
+| Component | Arduino connection |
+|---|---|
+| Servo signal | D6 |
+| Servo VCC | Suitable regulated supply for the servo |
+| Servo GND | GND |
+| Buzzer positive | D8 |
+| Buzzer negative | GND |
+| Push button terminal 1 | D2 |
+| Push button terminal 2 | GND |
 
-constexpr int SERVO_LOCKED_ANGLE = 0;
-constexpr int SERVO_UNLOCKED_ANGLE = 90;
-constexpr unsigned long UNLOCK_DURATION = 10000UL;
-constexpr unsigned long DEBOUNCE_DELAY = 40UL;
+The push button uses `INPUT_PULLUP`, so no external pull-up resistor is required. Pressing the button connects D2 to GND (active LOW).
 
-// Replace these example bytes with your own RFID card/tag UID.
+If the servo uses a separate power supply, connect its ground to Arduino GND. Check the servo's voltage and current requirements.
+
+## How It Works
+1. The RC522 waits for an RFID card/tag.
+2. The Arduino reads its UID and compares it with the authorised UID in the sketch.
+3. If the UID matches, the servo unlocks and the buzzer gives feedback.
+4. The inside push button can also request unlocking without an RFID card.
+5. After approximately 10 seconds, the servo returns to the locked position.
+6. An unauthorised RFID card/tag is rejected.
+
+## Software Requirements
+- Arduino IDE
+- MFRC522 library (install through Arduino IDE Library Manager)
+- Servo library (included with the Arduino AVR core)
+
+## Configure Your RFID UID
+1. Upload the sketch with the example UID.
+2. Open **Tools → Serial Monitor** and select **9600 baud**.
+3. Scan your RFID card/tag and note the UID shown.
+4. Replace the example line in the sketch:
+
+```cpp
 const byte AUTHORIZED_UID[] = {0xDE, 0xAD, 0xBE, 0xEF};
-constexpr byte AUTHORIZED_UID_LENGTH = sizeof(AUTHORIZED_UID);
+```
 
-bool doorIsUnlocked = false;
-unsigned long unlockStartedAt = 0;
+5. Enter your own UID bytes and upload the sketch again.
 
-bool lastButtonReading = HIGH;
-bool stableButtonState = HIGH;
-unsigned long lastDebounceTime = 0;
+## Servo Adjustment
+The example uses locked angle `0` and unlocked angle `90`. Adjust `SERVO_LOCKED_ANGLE` and `SERVO_UNLOCKED_ANGLE` to suit your mechanical lock.
 
-void beep(unsigned int frequency, unsigned int durationMs) {
-  tone(BUZZER_PIN, frequency, durationMs);
-  delay(durationMs);
-  noTone(BUZZER_PIN);
-}
+## Repository Structure
+```text
+RFID-Smart-Door-Lock/
+├── README.md
+├── RFID_Smart_Door_Lock.ino
+├── images/
+│   ├── project-overview.jpg
+│   └── circuit-diagram.jpg
+└── LICENSE
+```
 
-void lockDoor() {
-  doorServo.write(SERVO_LOCKED_ANGLE);
-  doorIsUnlocked = false;
-  Serial.println(F("Door locked."));
-}
+Add your own project photos and the updated circuit diagram to the `images` folder.
 
-void unlockDoor(const __FlashStringHelper *reason) {
-  doorServo.write(SERVO_UNLOCKED_ANGLE);
-  doorIsUnlocked = true;
-  unlockStartedAt = millis();
-  Serial.print(F("Door unlocked: "));
-  Serial.println(reason);
-  beep(1800, 150);
-}
+## Safety Notes
+- **RC522 power:** Use 3.3V. Do not connect its VCC to 5V.
+- **Servo power:** A servo may draw more current than the Arduino can safely supply. Use a suitable regulated supply if needed and share ground.
+- **Prototype limitation:** This is an educational prototype, not a certified security lock. Do not rely on it as the only security mechanism for a real door.
+- For a real installation, ensure a suitable mechanical emergency-egress arrangement remains usable if electronics or power fail.
 
-bool isAuthorizedCard() {
-  if (rfid.uid.size != AUTHORIZED_UID_LENGTH) return false;
-  for (byte i = 0; i < AUTHORIZED_UID_LENGTH; i++) {
-    if (rfid.uid.uidByte[i] != AUTHORIZED_UID[i]) return false;
-  }
-  return true;
-}
+## Future Improvements
+- OLED display for access status.
+- Multiple authorised RFID cards/tags.
+- Access event logging.
+- Improved enclosure and mechanical lock design.
 
-void printCardUID() {
-  Serial.print(F("Card UID: "));
-  for (byte i = 0; i < rfid.uid.size; i++) {
-    if (rfid.uid.uidByte[i] < 0x10) Serial.print('0');
-    Serial.print(rfid.uid.uidByte[i], HEX);
-    if (i < rfid.uid.size - 1) Serial.print(' ');
-  }
-  Serial.println();
-}
+## Author
+**Kartikeya VV**
 
-void checkExitButton() {
-  bool reading = digitalRead(EXIT_BUTTON_PIN);
-
-  if (reading != lastButtonReading) lastDebounceTime = millis();
-
-  if (millis() - lastDebounceTime > DEBOUNCE_DELAY) {
-    if (reading != stableButtonState) {
-      stableButtonState = reading;
-      if (stableButtonState == LOW) {
-        Serial.println(F("Inside exit button pressed."));
-        unlockDoor(F("inside push button"));
-      }
-    }
-  }
-  lastButtonReading = reading;
-}
-
-void checkRFIDCard() {
-  if (!rfid.PICC_IsNewCardPresent()) return;
-  if (!rfid.PICC_ReadCardSerial()) return;
-
-  printCardUID();
-  if (isAuthorizedCard()) {
-    Serial.println(F("Authorised card detected."));
-    unlockDoor(F("authorised RFID card"));
-  } else {
-    Serial.println(F("Access denied."));
-    beep(500, 350);
-  }
-
-  rfid.PICC_HaltA();
-  rfid.PCD_StopCrypto1();
-}
-
-void setup() {
-  Serial.begin(9600);
-  pinMode(EXIT_BUTTON_PIN, INPUT_PULLUP);
-  pinMode(BUZZER_PIN, OUTPUT);
-
-  SPI.begin();
-  rfid.PCD_Init();
-
-  doorServo.attach(SERVO_PIN);
-  lockDoor();
-
-  Serial.println(F("RFID Smart Door Lock ready."));
-  Serial.println(F("Scan an authorised card or press the inside exit button."));
-}
-
-void loop() {
-  checkExitButton();
-
-  if (doorIsUnlocked && millis() - unlockStartedAt >= UNLOCK_DURATION) {
-    lockDoor();
-  }
-
-  checkRFIDCard();
-}
+Arduino and embedded-systems learning project.
